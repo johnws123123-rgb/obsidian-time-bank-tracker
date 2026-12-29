@@ -327,4 +327,51 @@ class TimeBankTrackerPlugin extends Plugin {
         new Notice("📄 已匯出歷史總帳至：" + exportPath);
     }
 }
+
+// --- v1.0.1 直觀視覺化增強：底部狀態列 + 筆記內嵌儀表板 ---
+const _origOnload = TimeBankTrackerPlugin.prototype.onload;
+TimeBankTrackerPlugin.prototype.onload = async function() {
+    await _origOnload.call(this);
+    this.statusBarEl = this.addStatusBarItem();
+    this.updateStatusBar();
+
+    this.registerMarkdownCodeBlockProcessor("time-bank", async (source, el, ctx) => {
+        const file = this.app.vault.getAbstractFileByPath(ctx.sourcePath);
+        if (file) await this.parseAndSaveFile(file, false);
+        const dateStr = file ? file.basename : this.getTodayDateStr();
+        const r = this.data.dailyRecords[dateStr];
+        const netTU = Number(this.data.bankState.netBondBalanceTU || 0);
+
+        const box = el.createDiv({ cls: "tb-card" });
+        if (!r) {
+            box.createEl("div", { text: "🏦 時間央行已連線（勾選任意任務即自動計算戰力與 TU）" });
+            return;
+        }
+        const netColor = netTU < 0 ? "var(--color-red)" : "var(--color-green)";
+        box.innerHTML =
+            "<div style='display:flex;justify-content:space-between;align-items:center;'>" +
+            "<strong>⚔️ 戰力評級：【" + r.rank + "】 (" + r.totalXP + " XP｜" + r.globalPct + "%)</strong>" +
+            "<span style='font-weight:700;color:" + netColor + ";'>🏦 淨餘額：" + (netTU >= 0 ? "+" : "") + netTU.toFixed(1) + " TU</span>" +
+            "</div>" +
+            "<div style='margin-top:6px;font-size:12px;color:var(--text-muted);'>" +
+            "今日 AI MED 基準：<strong>" + r.todayTU + " / " + r.targetTU + " TU</strong> ｜ " +
+            "智力 " + r.dimensions.intellect.pct + "% · 健康 " + r.dimensions.health.pct + "% · 心情 " + r.dimensions.mood.pct + "% · 規劃 " + r.dimensions.mgmt.pct + "%" +
+            "</div>";
+    });
+};
+
+TimeBankTrackerPlugin.prototype.updateStatusBar = function() {
+    if (!this.statusBarEl) return;
+    const todayStr = this.getTodayDateStr();
+    const r = this.data.dailyRecords[todayStr];
+    const netTU = Number(this.data.bankState.netBondBalanceTU || 0);
+    const rankStr = r ? ("⚔️ " + r.rank + " (" + r.totalXP + "XP) | ") : "";
+    this.statusBarEl.setText(rankStr + "🏦 " + (netTU >= 0 ? "+" : "") + netTU.toFixed(1) + " TU");
+};
+
+const _origParse = TimeBankTrackerPlugin.prototype.parseAndSaveFile;
+TimeBankTrackerPlugin.prototype.parseAndSaveFile = async function(file, showNotice) {
+    await _origParse.call(this, file, showNotice);
+    this.updateStatusBar();
+};
 module.exports = TimeBankTrackerPlugin;
