@@ -659,4 +659,263 @@ TimeBankTrackerPlugin.prototype.renderInlineDashboard = function(el, dateStr) {
         });
     }
 };
+
+// --- v1.5.0 自訂任務規則引擎與設定頁面 ---
+const { PluginSettingTab, Setting } = require("obsidian");
+
+const DEFAULT_TASK_RULES = [
+    { keyword: "【ECG", tu: 1.0, label: "ECG / Imaging & Mx" },
+    { keyword: "【Hx", tu: 2.0, label: "Hx & Viva 臨床思維" },
+    { keyword: "【PE", tu: 0.5, label: "PE Skill 實操" }
+];
+
+TimeBankTrackerPlugin.prototype.ensureSettings = function() {
+    if (!this.data.settings) {
+        this.data.settings = {
+            dailyTargetTU: 3.5,
+            sundayTargetTU: 0,
+            rules: JSON.parse(JSON.stringify(DEFAULT_TASK_RULES))
+        };
+    }
+    if (!Array.isArray(this.data.settings.rules)) {
+        this.data.settings.rules = JSON.parse(JSON.stringify(DEFAULT_TASK_RULES));
+    }
+};
+
+// 覆寫解析邏輯：使用設定表動態匹配關鍵字與 TU，並將當日基準寫入快照
+TimeBankTrackerPlugin.prototype._rawParseFile = async function(file, showNotice) {
+    this.ensureSettings();
+    const dateStr = file.basename;
+    const cache = this.app.metadataCache.getFileCache(file);
+    const content = await this.app.vault.read(file);
+    const lines = content.split("\n");
+    const listItems = (cache && cache.listItems) ? cache.listItems : new Array();
+
+    const tasks = listItems
+        .filter(item => item.task !== undefined)
+        .map(item => ({
+            completed: item.task !== " ",
+            text: (lines.at(item.position.start.line) || "").replace(/^\s*[-*]\s*\S\S\S\s*/, "")
+        }));
+
+    const calcDim = (tag) => {
+        const regex = new RegExp("(^|\\s)#" + tag + "(?=$|\\s)", "i");
+        const matched = tasks.filter(t => regex.test(t.text));
+        const done = matched.filter(t => t.completed).length;
+        return { done, total: matched.length, pct: matched.length > 0 ? Math.round((done / matched.length) * 100) : 0 };
+    };
+
+    const intellect = calcDim("intellect");
+    const health = calcDim("health");
+    const mood = calcDim("mood");
+    const mgmt = calcDim("mgmt");
+
+    const checkPlanStatus = (text) => {
+        const isPlanTask = text.includes("範圍：") || text.includes("目標：") || text.includes("時限：");
+        if (!isPlanTask) return { isPlanTask: false, isCompletePlan: true };
+        const hasAllFields = text.includes("範圍：") && text.includes("目標：") && text.includes("時限：");
+        const hasEmptyBrackets = /（\s*）|\(\s*\)/.test(text);
+        return { isPlanTask: true, isCompletePlan: hasAllFields && !hasEmptyBrackets };
+    };
+
+    let totalXP = 0, sleepTaskExists = false, sleepTaskDone = false, exerciseTaskExists = false, exerciseTaskDone = false;
+    let unplanCount = 0, metaToolCount = 0;
+    const dayObj = new Date(dateStr + "T00:00:00");
+    const isSaturday = dayObj.getDay() === 6;
+    const isSunday = dayObj.getDay() === 0;
+
+    tasks.forEach(t => {
+        const raw = t.text || "";
+        const text = raw.toLowerCase();
+        const isSleep = text.includes("23:30") && text.includes("關燈");
+        if (isSleep) { sleepTaskExists = true; if (t.completed) sleepTaskDone = true; }
+        const isExercise = text.includes("運動");
+        if (isExercise) { exerciseTaskExists = true; if (t.completed) exerciseTaskDone = true; }
+
+        if (t.completed) {
+            if (isSleep) totalXP += 50;
+            else if (isExercise) totalXP += 40;
+            else {
+                let baseXP = 15;
+                if (new Array("全新醫學講義", "錯題", "qbank", "ecg", "imaging", "quadrant", "pe", "hx", "viva", "osce", "ddx").some(k => text.includes(k))) baseXP = 30;
+                else if (new Array("洗臉", "寫下今日", "寫下今天", "#微任務").some(k => text.includes(k))) baseXP = 5;
+                const planInfo = checkPlanStatus(text);
+                if (planInfo.isPlanTask && !planInfo.isCompletePlan) { unplanCount++; }
+                else {
+                    const isMeta = new Array("插件", "plugin", "spaced repetition", "代碼", "src", "整理", "#meta").some(k => text.includes(k));
+                    if (isMeta && !isSaturday) { metaToolCount++; if (metaToolCount === 1) totalXP += baseXP; }
+                    else { totalXP += baseXP; }
+                }
+            }
+        }
+    });
+
+    // 動態讀取設定表計算今日 TU（支援 x2 倍率與多條累加）
+    let calcTU = 0;
+    const rules = this.data.settings.rules;
+    lines.forEach(line => {
+        if (/^\s*[-*]\s*\[[xX]\]/.test(line)) {
+            const lower = line.toLowerCase();
+            const multMatch = lower.match(/[x×\*]\s*([2-9])/);
+            const mult = multMatch ? parseInt(multMatch[1], 10) : 1;
+            for (const rule of rules) {
+                if (rule.keyword && line.includes(rule.keyword)) {
+                    calcTU += Number(rule.tu || 0) * mult;
+                    break;
+                }
+            }
+        }
+    });
+
+    let baselineBreached = false;
+    if (sleepTaskExists && !sleepTaskDone) { totalXP = Math.max(0, totalXP - 30); baselineBreached = true; }
+    if (exerciseTaskExists && !exerciseTaskDone) { totalXP = Math.max(0, totalXP - 25); baselineBreached = true; }
+    if (unplanCount > 0) totalXP = Math.max(0, totalXP - (unplanCount * 10));
+
+    let weightedTotal = 0, weightedDone = 0;
+    tasks.forEach(t => {
+        const text = (t.text || "").toLowerCase();
+        const isSleep = text.includes("23:30") && text.includes("關燈");
+        const isExercise = text.includes("運動");
+        const planInfo = checkPlanStatus(text);
+        const w = isSleep ? 3 : isExercise ? 2 : 1;
+        weightedTotal += w;
+        if (t.completed && !(planInfo.isPlanTask && !planInfo.isCompletePlan)) weightedDone += w;
+    });
+
+    const globalPct = weightedTotal > 0 ? Math.round((weightedDone / weightedTotal) * 100) : 0;
+    let rank = "荒";
+    if (totalXP >= 300 && globalPct >= 85) rank = "天";
+    else if (totalXP >= 240 && globalPct >= 75) rank = "地";
+    else if (totalXP >= 190 && globalPct >= 65) rank = "玄";
+    else if (totalXP >= 140 && globalPct >= 55) rank = "黃";
+    else if (totalXP >= 100 && globalPct >= 45) rank = "宇";
+    else if (totalXP >= 60 && globalPct >= 30) rank = "宙";
+    else if (totalXP >= 30 && globalPct >= 15) rank = "洪";
+
+    if (baselineBreached && new Array("天", "地", "玄").includes(rank)) rank = "黃";
+    if (unplanCount > 0 && new Array("天", "地", "玄", "黃").includes(rank)) rank = "宇";
+
+    const targetTU = isSunday ? Number(this.data.settings.sundayTargetTU || 0) : Number(this.data.settings.dailyTargetTU || 3.5);
+    const prevRec = this.data.dailyRecords[dateStr] || { bonusTU: 0, graceUsed: false, netDelta: 0 };
+
+    this.data.dailyRecords[dateStr] = {
+        date: dateStr, rank, totalXP, globalPct,
+        tasksDone: tasks.filter(t => t.completed).length,
+        tasksTotal: tasks.length,
+        dimensions: { intellect, health, mood, mgmt },
+        todayTU: Number(calcTU.toFixed(2)),
+        targetTU,
+        bonusTU: prevRec.bonusTU || 0,
+        graceUsed: prevRec.graceUsed || false,
+        netDelta: prevRec.netDelta || 0,
+        updatedAt: new Date().toISOString()
+    };
+};
+// 帳本重算時保留每日歷史快照的 targetTU（不因日後修改基準而篡改歷史欠款）
+TimeBankTrackerPlugin.prototype.recalculateLedgerFromStartDate = async function(startDateStr) {
+    this.ensureSettings();
+    if (startDateStr) this.data.bankState.tuStartDate = startDateStr;
+    const epoch = this.data.bankState.tuStartDate || this.getTodayDateStr();
+    this.data.bankState.tuStartDate = epoch;
+
+    let totalBalance = 0;
+    const dates = Object.keys(this.data.dailyRecords || {}).sort();
+    dates.forEach(d => {
+        const rec = this.data.dailyRecords[d];
+        const isSunday = new Date(d + "T00:00:00").getDay() === 0;
+        if (d < epoch) {
+            rec.targetTU = 0;
+            rec.netDelta = Number((rec.bonusTU || 0).toFixed(2));
+        } else {
+            if (rec.targetTU === undefined || rec.targetTU === null) {
+                rec.targetTU = isSunday ? Number(this.data.settings.sundayTargetTU || 0) : Number(this.data.settings.dailyTargetTU || 3.5);
+            }
+            rec.netDelta = rec.graceUsed
+                ? Number((rec.bonusTU || 0).toFixed(2))
+                : Number(((rec.todayTU || 0) - rec.targetTU + (rec.bonusTU || 0)).toFixed(2));
+        }
+        totalBalance = Number((totalBalance + rec.netDelta).toFixed(2));
+    });
+
+    this.data.bankState.netBondBalanceTU = totalBalance;
+    await this.saveData(this.data);
+    this.refreshAllUI();
+};
+
+class TimeBankSettingTab extends PluginSettingTab {
+    constructor(app, plugin) { super(app, plugin); this.plugin = plugin; }
+    display() {
+        const { containerEl } = this;
+        containerEl.empty();
+        this.plugin.ensureSettings();
+
+        containerEl.createEl("h2", { text: "🏦 時間央行任務與 TU 權重設定" });
+        containerEl.createEl("p", { text: "修改規則只會影響「今日及未來」的筆記，已記錄的歷史天數會保留當時的快照數據，不會被篡改。" });
+
+        new Setting(containerEl)
+            .setName("平日每日基準 TU")
+            .setDesc("週一至週六的每日目標額度（預設 3.5 TU）")
+            .addText(t => t.setValue(String(this.plugin.data.settings.dailyTargetTU)).onChange(async (v) => {
+                const num = parseFloat(v);
+                if (!isNaN(num) && num >= 0) {
+                    this.plugin.data.settings.dailyTargetTU = num;
+                    await this.plugin.saveData(this.plugin.data);
+                }
+            }));
+
+        new Setting(containerEl)
+            .setName("週日清算日基準 TU")
+            .setDesc("週日緩衝日的目標額度（預設 0 TU）")
+            .addText(t => t.setValue(String(this.plugin.data.settings.sundayTargetTU)).onChange(async (v) => {
+                const num = parseFloat(v);
+                if (!isNaN(num) && num >= 0) {
+                    this.plugin.data.settings.sundayTargetTU = num;
+                    await this.plugin.saveData(this.plugin.data);
+                }
+            }));
+
+        containerEl.createEl("h3", { text: "核心任務關鍵字與 TU 權重表" });
+
+        this.plugin.data.settings.rules.forEach((rule, idx) => {
+            new Setting(containerEl)
+                .setName("任務 #" + (idx + 1))
+                .setDesc("關鍵字匹配（區分大小寫）與對應 TU 價值")
+                .addText(t => t.setPlaceholder("關鍵字如 【ECG").setValue(rule.keyword).onChange(async (v) => {
+                    this.plugin.data.settings.rules[idx].keyword = v;
+                    await this.plugin.saveData(this.plugin.data);
+                }))
+                .addText(t => t.setPlaceholder("TU 數值").setValue(String(rule.tu)).onChange(async (v) => {
+                    const num = parseFloat(v);
+                    if (!isNaN(num)) {
+                        this.plugin.data.settings.rules[idx].tu = num;
+                        await this.plugin.saveData(this.plugin.data);
+                    }
+                }))
+                .addButton(b => b.setButtonText("刪除").setWarning().onClick(async () => {
+                    this.plugin.data.settings.rules.splice(idx, 1);
+                    await this.plugin.saveData(this.plugin.data);
+                    this.display();
+                }));
+        });
+
+        new Setting(containerEl)
+            .addButton(b => b.setButtonText("➕ 新增一項核心任務規則").setCta().onClick(async () => {
+                this.plugin.data.settings.rules.push({ keyword: "【新任務", tu: 1.0, label: "自訂任務" });
+                await this.plugin.saveData(this.plugin.data);
+                this.display();
+            }))
+            .addButton(b => b.setButtonText("🔄 立即套用至今日筆記").onClick(async () => {
+                await this.plugin.syncCurrentOrTodayNote(true);
+            }));
+    }
+}
+
+const _origOnloadV150 = TimeBankTrackerPlugin.prototype.onload;
+TimeBankTrackerPlugin.prototype.onload = async function() {
+    await _origOnloadV150.call(this);
+    this.ensureSettings();
+    this.addSettingTab(new TimeBankSettingTab(this.app, this));
+};
+
 module.exports = TimeBankTrackerPlugin;
