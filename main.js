@@ -583,16 +583,5 @@ TimeBankTrackerPlugin.prototype._rawParseFile = async function(file, showNotice)
     }
 };
 
-// --- v1.3.1 修正：起算日前歷史筆記顯示統一，避免數字打架 ---
-const _origRenderV131 = TimeBankTrackerPlugin.prototype.renderInlineDashboard;
-TimeBankTrackerPlugin.prototype.renderInlineDashboard = function(el, dateStr) {
-    _origRenderV131.call(this, el, dateStr);
-    const epoch = this.data.bankState.tuStartDate || this.getTodayDateStr();
-    const firstStatVal = el.querySelector(".tb-grid-4 .tb-stat-box .tb-stat-val");
-    const firstStatLbl = el.querySelector(".tb-grid-4 .tb-stat-box .tb-stat-lbl");
-    if (firstStatVal && firstStatLbl && dateStr < epoch) {
-        firstStatVal.setText("歷史存檔");
-        firstStatLbl.setText("起算日 (" + epoch.slice(5) + ") 前");
-    }
-};
+
 module.exports = TimeBankTrackerPlugin;
