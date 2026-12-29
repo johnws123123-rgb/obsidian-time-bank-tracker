@@ -1,0 +1,9 @@
+{
+  "id": "obsidian-time-bank-tracker",
+  "name": "Time Bank & Rank Tracker",
+  "version": "1.0.0",
+  "minAppVersion": "1.4.0",
+  "description": "Obsidian plugin for daily rank tracking and AI MED Time Unit (TU) ledger.",
+  "author": "ObsidianUser",
+  "isDesktopOnly": false
+}
