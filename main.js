@@ -584,4 +584,79 @@ TimeBankTrackerPlugin.prototype._rawParseFile = async function(file, showNotice)
 };
 
 
+
+// --- v1.4.0 極簡版：移除冗餘手動按鈕，折疊區二合一（僅留展期券與起算日） ---
+TimeBankTrackerPlugin.prototype.renderInlineDashboard = function(el, dateStr) {
+    const wasOpen = el.querySelector("details")?.open || false;
+    el.empty();
+    const card = el.createDiv({ cls: "tb-card" });
+    const r = this.data.dailyRecords[dateStr];
+    const netTU = Number(this.data.bankState.netBondBalanceTU || 0);
+    const g = this.getGlobalStats();
+    const monthStr = dateStr.slice(0, 7);
+    const remainGrace = Math.max(0, 2 - (this.data.bankState.graceTokens[monthStr] || 0));
+
+    // 1. 頂部狀態列
+    const top = card.createDiv({ cls: "tb-header" });
+    const rankText = r ? ("⚔️ 【" + r.rank + "】 " + r.totalXP + " XP (" + r.globalPct + "%)") : "⚔️ 尚未掃描";
+    top.createEl("strong", { text: rankText });
+    top.createEl("span", {
+        cls: netTU < 0 ? "tb-badge-debt" : "tb-badge-ok",
+        text: (netTU < 0 ? "🔒 負債 " : "🏦 淨餘額 ") + (netTU >= 0 ? "+" : "") + netTU.toFixed(1) + " TU"
+    });
+
+    // 2. 四宮格核心數據
+    const grid = card.createDiv({ cls: "tb-grid-4" });
+    const addBox = (val, lbl) => {
+        const b = grid.createDiv({ cls: "tb-stat-box" });
+        b.createDiv({ cls: "tb-stat-val", text: val });
+        b.createDiv({ cls: "tb-stat-lbl", text: lbl });
+    };
+    addBox(r ? (r.todayTU + "/" + r.targetTU + " TU") : "0/3.5 TU", "今日 AI MED");
+    addBox(g.totalXP + " XP", "總 XP (" + g.totalDays + "天)");
+    addBox(g.streak + " 天", "連續達標");
+    addBox(remainGrace + " / 2 張", "本月展期券");
+
+    if (r && r.dimensions) {
+        const dimRow = card.createDiv({ cls: "tb-dim-row" });
+        dimRow.setText(
+            "智力 " + r.dimensions.intellect.pct + "% · 健康 " + r.dimensions.health.pct +
+            "% · 心情 " + r.dimensions.mood.pct + "% · 規劃 " + r.dimensions.mgmt.pct + "% ｜ 均完成率 " + g.avgPct + "%"
+        );
+    }
+
+    // 3. 單一精簡折疊區（僅 2 顆核心按鈕 + 歷史戰績表）
+    const det = card.createEl("details", { cls: "tb-details" });
+    if (wasOpen) det.open = true;
+    const dates = Object.keys(this.data.dailyRecords || {}).sort().reverse();
+    det.createEl("summary", { text: "📊 展開：歷史戰績 (" + dates.length + "天) 與風控操作" });
+
+    const btnRow = det.createDiv({ cls: "tb-btn-row" });
+    const btnGrace = btnRow.createEl("button", { text: "🛡️ 動用展期券 (" + remainGrace + "/2)" });
+    btnGrace.onclick = async () => { await this.useGraceToken(); this.refreshAllUI(); };
+
+    const btnEpoch = btnRow.createEl("button", { text: "⚖️ 設此日(" + dateStr.slice(5) + ")為起算日" });
+    btnEpoch.onclick = async () => {
+        await this.recalculateLedgerFromStartDate(dateStr);
+        new Notice("⚖️ 已從 " + dateStr + " 起算 TU 帳本！");
+    };
+
+    if (dates.length > 0) {
+        const tbl = det.createEl("table", { cls: "tb-table" });
+        const hr = tbl.createEl("thead").createEl("tr");
+        new Array("日期", "評級", "XP", "進度", "今日TU", "淨TU").forEach(h => hr.createEl("th", { text: h }));
+        const tb = tbl.createEl("tbody");
+        dates.slice(0, 30).forEach(d => {
+            const rec = this.data.dailyRecords[d];
+            const tr = tb.createEl("tr");
+            tr.createEl("td", { text: d });
+            tr.createEl("td", { text: "【" + rec.rank + "】" });
+            tr.createEl("td", { text: String(rec.totalXP) });
+            tr.createEl("td", { text: rec.globalPct + "%" });
+            tr.createEl("td", { text: rec.todayTU + "/" + rec.targetTU });
+            const nc = tr.createEl("td", { text: (rec.netDelta >= 0 ? "+" : "") + Number(rec.netDelta).toFixed(1) });
+            nc.addClass(rec.netDelta < 0 ? "tb-badge-debt" : "tb-badge-ok");
+        });
+    }
+};
 module.exports = TimeBankTrackerPlugin;
