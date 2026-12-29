@@ -550,4 +550,36 @@ TimeBankTrackerPlugin.prototype.renderInlineDashboard = function(el, dateStr) {
     }
 };
 
+
+// --- v1.3.0 升級：支持多條累加、x2 倍率、補昨天還債自動抵銷 ---
+const _origRawParseV130 = TimeBankTrackerPlugin.prototype._rawParseFile;
+TimeBankTrackerPlugin.prototype._rawParseFile = async function(file, showNotice) {
+    await _origRawParseV130.call(this, file, false);
+    const dateStr = file.basename;
+    const content = await this.app.vault.read(file);
+    const lines = content.split("\n");
+
+    let calcTU = 0;
+    lines.forEach(line => {
+        // 匹配已打勾的任務行: - [x] 或 * [X]
+        if (/^\s*[-*]\s*\[[xX]\]/.test(line)) {
+            const lower = line.toLowerCase();
+            // 支援 x2 / ×2 / *2 倍率寫法
+            const multMatch = lower.match(/[x×\*]\s*([2-9])/);
+            const mult = multMatch ? parseInt(multMatch[1], 10) : 1;
+
+            if (line.includes("【ECG") || (lower.includes("ecg") && lower.includes("imaging"))) {
+                calcTU += 1.0 * mult;
+            } else if (line.includes("【Hx") || (lower.includes("quadrant") && lower.includes("viva"))) {
+                calcTU += 2.0 * mult;
+            } else if (line.includes("【PE") || lower.includes("pe skill")) {
+                calcTU += 0.5 * mult;
+            }
+        }
+    });
+
+    if (this.data.dailyRecords[dateStr]) {
+        this.data.dailyRecords[dateStr].todayTU = Number(calcTU.toFixed(2));
+    }
+};
 module.exports = TimeBankTrackerPlugin;
