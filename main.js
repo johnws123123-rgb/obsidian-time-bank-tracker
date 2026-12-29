@@ -329,14 +329,13 @@ class TimeBankTrackerPlugin extends Plugin {
 }
 
 
-// --- v1.1.0 總體數據庫 + 可伸縮內嵌儀表板 ---
+
+// --- v1.2.0 全自動背景存檔 + 即時響應式看板引擎 ---
 TimeBankTrackerPlugin.prototype.getGlobalStats = function() {
     const records = Object.values(this.data.dailyRecords || {});
     const totalDays = records.length;
     const totalXP = records.reduce((sum, r) => sum + (Number(r.totalXP) || 0), 0);
     const avgPct = totalDays > 0 ? Math.round(records.reduce((sum, r) => sum + (Number(r.globalPct) || 0), 0) / totalDays) : 0;
-
-    // 計算連續達標天數 (Streak: 評級非「荒」或完成率 >= 50%)
     const sortedDates = Object.keys(this.data.dailyRecords || {}).sort().reverse();
     let streak = 0;
     for (let i = 0; i < sortedDates.length; i++) {
@@ -347,126 +346,6 @@ TimeBankTrackerPlugin.prototype.getGlobalStats = function() {
     return { totalDays, totalXP, avgPct, streak };
 };
 
-TimeBankTrackerPlugin.prototype.scanAllHistoricalNotes = async function() {
-    const files = this.app.vault.getMarkdownFiles().filter(f => /^\d{4}-\d{2}-\d{2}$/.test(f.basename));
-    files.sort((a, b) => a.basename.localeCompare(b.basename));
-    for (const f of files) {
-        await this.parseAndSaveFile(f, false);
-    }
-    new Notice("📚 已掃描並儲存全部 " + files.length + " 份歷史每日筆記！");
-};
-const _origOnloadV110 = TimeBankTrackerPlugin.prototype.onload;
-TimeBankTrackerPlugin.prototype.onload = async function() {
-    await _origOnloadV110.call(this);
-    this.statusBarEl = this.addStatusBarItem();
-    this.updateStatusBar();
-
-    this.addCommand({
-        id: "scan-all-daily-notes",
-        name: "一鍵掃描並匯入所有歷史每日筆記 (YYYY-MM-DD)",
-        callback: async () => { await this.scanAllHistoricalNotes(); }
-    });
-
-    this.registerMarkdownCodeBlockProcessor("time-bank", async (source, el, ctx) => {
-        const file = this.app.vault.getAbstractFileByPath(ctx.sourcePath);
-        if (file && /^\d{4}-\d{2}-\d{2}$/.test(file.basename)) {
-            await this.parseAndSaveFile(file, false);
-        }
-        this.renderInlineDashboard(el, file ? file.basename : this.getTodayDateStr());
-    });
-};
-
-TimeBankTrackerPlugin.prototype.updateStatusBar = function() {
-    if (!this.statusBarEl) return;
-    const todayStr = this.getTodayDateStr();
-    const r = this.data.dailyRecords[todayStr];
-    const netTU = Number(this.data.bankState.netBondBalanceTU || 0);
-    const g = this.getGlobalStats();
-    const rankStr = r ? ("⚔️ " + r.rank + " (" + r.totalXP + "XP) | ") : "";
-    this.statusBarEl.setText(rankStr + "🏦 " + (netTU >= 0 ? "+" : "") + netTU.toFixed(1) + " TU | 🏆 總" + g.totalXP + "XP");
-};
-
-const _origParseV110 = TimeBankTrackerPlugin.prototype.parseAndSaveFile;
-TimeBankTrackerPlugin.prototype.parseAndSaveFile = async function(file, showNotice) {
-    await _origParseV110.call(this, file, showNotice);
-    this.updateStatusBar();
-};
-
-TimeBankTrackerPlugin.prototype.renderInlineDashboard = function(el, dateStr) {
-    el.empty();
-    const card = el.createDiv({ cls: "tb-card" });
-    const r = this.data.dailyRecords[dateStr];
-    const netTU = Number(this.data.bankState.netBondBalanceTU || 0);
-    const g = this.getGlobalStats();
-    const monthStr = dateStr.slice(0, 7);
-    const remainGrace = Math.max(0, 2 - (this.data.bankState.graceTokens[monthStr] || 0));
-
-    // 1. 頂部：當日戰力 + 時間央行淨狀態
-    const top = card.createDiv({ cls: "tb-header" });
-    const rankText = r ? ("⚔️ 當日評級：【" + r.rank + "】 (" + r.totalXP + " XP｜" + r.globalPct + "%)") : "⚔️ 尚未掃描當日任務";
-    top.createEl("strong", { text: rankText });
-    const netSpan = top.createEl("span", {
-        cls: netTU < 0 ? "tb-badge-debt" : "tb-badge-ok",
-        text: (netTU < 0 ? "🔒 負債 " : "🏦 淨餘額 ") + (netTU >= 0 ? "+" : "") + netTU.toFixed(1) + " TU"
-    });
-
-    // 2. 四宮格：當日 TU 與總體累計數據一覽
-    const grid = card.createDiv({ cls: "tb-grid-4" });
-    const addBox = (val, lbl) => {
-        const b = grid.createDiv({ cls: "tb-stat-box" });
-        b.createDiv({ cls: "tb-stat-val", text: val });
-        b.createDiv({ cls: "tb-stat-lbl", text: lbl });
-    };
-    addBox(r ? (r.todayTU + "/" + r.targetTU + " TU") : "0/3.5 TU", "今日 AI MED");
-    addBox(g.totalXP + " XP", "累計總 XP (" + g.totalDays + "天)");
-    addBox(g.streak + " 天", "連續達標 Streak");
-    addBox(remainGrace + " / 2 張", "本月免息展期券");
-
-    if (r && r.dimensions) {
-        const dimRow = card.createDiv({ cls: "tb-dim-row" });
-        dimRow.setText(
-            "📊 四維進度：智力 " + r.dimensions.intellect.pct + "% · 健康 " + r.dimensions.health.pct +
-            "% · 心情 " + r.dimensions.mood.pct + "% · 規劃 " + r.dimensions.mgmt.pct + "% ｜ 歷史均完成率 " + g.avgPct + "%"
-        );
-    }
-
-    // 3. 可伸縮折疊區 A：時間央行操作與規則（預設收合）
-    const detBank = card.createEl("details", { cls: "tb-details" });
-    detBank.createEl("summary", { text: "🏦 展開：購買明日折價債券 / 動用展期券 / 掃描舊筆記" });
-    const btnRow = detBank.createDiv({ cls: "tb-btn-row" });
-    const mkBtn = (txt, fn) => { const b = btnRow.createEl("button", { text: txt }); b.onclick = async () => { await fn(); this.renderInlineDashboard(el, dateStr); }; };
-    mkBtn("+0.5 TU 債券 (PE)", () => this.adjustBond(0.5, "提前 PE"));
-    mkBtn("+1.0 TU 債券 (ECG)", () => this.adjustBond(1.0, "提前 ECG"));
-    mkBtn("+2.0 TU 債券 (Hx)", () => this.adjustBond(2.0, "提前 Hx/Viva"));
-    mkBtn("🛡️ 動用展期券", () => this.useGraceToken());
-    mkBtn("📚 掃描全部舊筆記", () => this.scanAllHistoricalNotes());
-    mkBtn("📄 匯出總帳筆記", () => this.exportHistoryMarkdown());
-
-    // 4. 可伸縮折疊區 B：歷史每日戰績明細（預設收合）
-    const detHist = card.createEl("details", { cls: "tb-details" });
-    const dates = Object.keys(this.data.dailyRecords || {}).sort().reverse();
-    detHist.createEl("summary", { text: "📅 展開：歷史戰績與 TU 帳本明細（已存 " + dates.length + " 天）" });
-    if (dates.length > 0) {
-        const tbl = detHist.createEl("table", { cls: "tb-table" });
-        const hr = tbl.createEl("thead").createEl("tr");
-        new Array("日期", "評級", "XP", "進度", "今日TU", "淨TU").forEach(h => hr.createEl("th", { text: h }));
-        const tb = tbl.createEl("tbody");
-        dates.slice(0, 30).forEach(d => {
-            const rec = this.data.dailyRecords[d];
-            const tr = tb.createEl("tr");
-            tr.createEl("td", { text: d });
-            tr.createEl("td", { text: "【" + rec.rank + "】" });
-            tr.createEl("td", { text: String(rec.totalXP) });
-            tr.createEl("td", { text: rec.globalPct + "%" });
-            tr.createEl("td", { text: rec.todayTU + "/" + rec.targetTU });
-            const nc = tr.createEl("td", { text: (rec.netDelta >= 0 ? "+" : "") + Number(rec.netDelta).toFixed(1) });
-            nc.addClass(rec.netDelta < 0 ? "tb-badge-debt" : "tb-badge-ok");
-        });
-    }
-};
-
-
-// --- v1.1.1 時間央行起算日 (tuStartDate) 護欄與債務清零修復 ---
 TimeBankTrackerPlugin.prototype.recalculateLedgerFromStartDate = async function(startDateStr) {
     if (startDateStr) this.data.bankState.tuStartDate = startDateStr;
     const epoch = this.data.bankState.tuStartDate || this.getTodayDateStr();
@@ -491,22 +370,21 @@ TimeBankTrackerPlugin.prototype.recalculateLedgerFromStartDate = async function(
 
     this.data.bankState.netBondBalanceTU = totalBalance;
     await this.saveData(this.data);
-    this.updateStatusBar();
-    const leaves = this.app.workspace.getLeavesOfType(VIEW_TYPE_TIME_BANK);
-    if (leaves.length > 0 && leaves.at(0).view) leaves.at(0).view.render();
+    this.refreshAllUI();
 };
 
-const _origOnloadV111 = TimeBankTrackerPlugin.prototype.onload;
-TimeBankTrackerPlugin.prototype.onload = async function() {
-    await _origOnloadV111.call(this);
-    if (!this.data.bankState.tuStartDate) {
-        await this.recalculateLedgerFromStartDate(this.getTodayDateStr());
+TimeBankTrackerPlugin.prototype.scanAllHistoricalNotes = async function(silent = false) {
+    const files = this.app.vault.getMarkdownFiles().filter(f => /^\d{4}-\d{2}-\d{2}$/.test(f.basename));
+    files.sort((a, b) => a.basename.localeCompare(b.basename));
+    for (const f of files) {
+        await this._rawParseFile(f);
     }
+    await this.recalculateLedgerFromStartDate(this.data.bankState.tuStartDate || this.getTodayDateStr());
+    if (!silent) new Notice("📚 已掃描並儲存全部 " + files.length + " 份歷史每日筆記！");
 };
-
-const _origParseV111 = TimeBankTrackerPlugin.prototype.parseAndSaveFile;
+TimeBankTrackerPlugin.prototype._rawParseFile = TimeBankTrackerPlugin.prototype.parseAndSaveFile;
 TimeBankTrackerPlugin.prototype.parseAndSaveFile = async function(file, showNotice) {
-    await _origParseV111.call(this, file, false);
+    await this._rawParseFile(file, false);
     await this.recalculateLedgerFromStartDate(this.data.bankState.tuStartDate || this.getTodayDateStr());
     if (showNotice) {
         const r = this.data.dailyRecords[file.basename];
@@ -514,18 +392,162 @@ TimeBankTrackerPlugin.prototype.parseAndSaveFile = async function(file, showNoti
     }
 };
 
-const _origRenderInlineV111 = TimeBankTrackerPlugin.prototype.renderInlineDashboard;
-TimeBankTrackerPlugin.prototype.renderInlineDashboard = function(el, dateStr) {
-    _origRenderInlineV111.call(this, el, dateStr);
-    const btnRow = el.querySelector(".tb-btn-row");
-    if (btnRow && !btnRow.querySelector(".tb-reset-epoch")) {
-        const resetBtn = btnRow.createEl("button", { cls: "tb-reset-epoch", text: "⚖️ 設今日為TU起算日" });
-        resetBtn.onclick = async () => {
-            const today = this.getTodayDateStr();
-            await this.recalculateLedgerFromStartDate(today);
-            new Notice("⚖️ 已將 TU 起算日設為 " + today + "，歷史假負債已全數清零！");
-            this.renderInlineDashboard(el, dateStr);
-        };
+TimeBankTrackerPlugin.prototype.refreshAllUI = function() {
+    if (this.statusBarEl) {
+        const todayStr = this.getTodayDateStr();
+        const r = this.data.dailyRecords[todayStr];
+        const netTU = Number(this.data.bankState.netBondBalanceTU || 0);
+        const g = this.getGlobalStats();
+        const rankStr = r ? ("⚔️ " + r.rank + " (" + r.totalXP + "XP) | ") : "";
+        this.statusBarEl.setText(rankStr + "🏦 " + (netTU >= 0 ? "+" : "") + netTU.toFixed(1) + " TU | 🏆 總" + g.totalXP + "XP");
+    }
+    const leaves = this.app.workspace.getLeavesOfType(VIEW_TYPE_TIME_BANK);
+    if (leaves.length > 0 && leaves.at(0).view) leaves.at(0).view.render();
+
+    if (this.inlineWidgets) {
+        for (const [el, dateStr] of this.inlineWidgets.entries()) {
+            if (!el.isConnected) {
+                this.inlineWidgets.delete(el);
+            } else {
+                this.renderInlineDashboard(el, dateStr);
+            }
+        }
     }
 };
+
+const _origOnloadV120 = TimeBankTrackerPlugin.prototype.onload;
+TimeBankTrackerPlugin.prototype.onload = async function() {
+    await _origOnloadV120.call(this);
+    this.inlineWidgets = new Map();
+    this.debounceTimers = new Map();
+    this.statusBarEl = this.addStatusBarItem();
+
+    this.addCommand({
+        id: "scan-all-daily-notes",
+        name: "一鍵掃描並匯入所有歷史每日筆記 (YYYY-MM-DD)",
+        callback: async () => { await this.scanAllHistoricalNotes(false); }
+    });
+
+    this.registerMarkdownCodeBlockProcessor("time-bank", async (source, el, ctx) => {
+        const file = this.app.vault.getAbstractFileByPath(ctx.sourcePath);
+        const dateStr = (file && /^\d{4}-\d{2}-\d{2}$/.test(file.basename)) ? file.basename : this.getTodayDateStr();
+        this.inlineWidgets.set(el, dateStr);
+        if (file && /^\d{4}-\d{2}-\d{2}$/.test(file.basename)) {
+            await this.parseAndSaveFile(file, false);
+        } else {
+            this.renderInlineDashboard(el, dateStr);
+        }
+    });
+
+    const scheduleSync = (file) => {
+        if (!file || !/^\d{4}-\d{2}-\d{2}$/.test(file.basename)) return;
+        const key = file.path;
+        if (this.debounceTimers.has(key)) clearTimeout(this.debounceTimers.get(key));
+        this.debounceTimers.set(key, setTimeout(async () => {
+            this.debounceTimers.delete(key);
+            await this.parseAndSaveFile(file, false);
+        }, 250));
+    };
+
+    this.registerEvent(this.app.vault.on("modify", scheduleSync));
+    this.registerEvent(this.app.vault.on("create", (file) => {
+        if (this.app.workspace.layoutReady) scheduleSync(file);
+    }));
+    this.registerEvent(this.app.vault.on("delete", async (file) => {
+        if (file && /^\d{4}-\d{2}-\d{2}$/.test(file.basename) && this.data.dailyRecords[file.basename]) {
+            delete this.data.dailyRecords[file.basename];
+            await this.recalculateLedgerFromStartDate();
+        }
+    }));
+    this.registerEvent(this.app.vault.on("rename", async (file, oldPath) => {
+        const oldBase = oldPath.split("/").pop().replace(/\.md$/, "");
+        if (/^\d{4}-\d{2}-\d{2}$/.test(oldBase) && this.data.dailyRecords[oldBase]) {
+            delete this.data.dailyRecords[oldBase];
+        }
+        scheduleSync(file);
+    }));
+
+    this.app.workspace.onLayoutReady(async () => {
+        if (Object.keys(this.data.dailyRecords || {}).length === 0) {
+            await this.scanAllHistoricalNotes(true);
+        } else {
+            await this.syncCurrentOrTodayNote(false);
+            await this.recalculateLedgerFromStartDate();
+        }
+    });
+};
+
+TimeBankTrackerPlugin.prototype.renderInlineDashboard = function(el, dateStr) {
+    const openStates = Array.from(el.querySelectorAll("details")).map(d => d.open);
+    el.empty();
+    const card = el.createDiv({ cls: "tb-card" });
+    const r = this.data.dailyRecords[dateStr];
+    const netTU = Number(this.data.bankState.netBondBalanceTU || 0);
+    const g = this.getGlobalStats();
+    const monthStr = dateStr.slice(0, 7);
+    const remainGrace = Math.max(0, 2 - (this.data.bankState.graceTokens[monthStr] || 0));
+
+    const top = card.createDiv({ cls: "tb-header" });
+    const rankText = r ? ("⚔️ 當日評級：【" + r.rank + "】 (" + r.totalXP + " XP｜" + r.globalPct + "%)") : "⚔️ 尚未掃描當日任務";
+    top.createEl("strong", { text: rankText });
+    top.createEl("span", {
+        cls: netTU < 0 ? "tb-badge-debt" : "tb-badge-ok",
+        text: (netTU < 0 ? "🔒 負債 " : "🏦 淨餘額 ") + (netTU >= 0 ? "+" : "") + netTU.toFixed(1) + " TU"
+    });
+
+    const grid = card.createDiv({ cls: "tb-grid-4" });
+    const addBox = (val, lbl) => {
+        const b = grid.createDiv({ cls: "tb-stat-box" });
+        b.createDiv({ cls: "tb-stat-val", text: val });
+        b.createDiv({ cls: "tb-stat-lbl", text: lbl });
+    };
+    addBox(r ? (r.todayTU + "/" + r.targetTU + " TU") : "0/3.5 TU", "今日 AI MED");
+    addBox(g.totalXP + " XP", "累計總 XP (" + g.totalDays + "天)");
+    addBox(g.streak + " 天", "連續達標 Streak");
+    addBox(remainGrace + " / 2 張", "本月免息展期券");
+
+    if (r && r.dimensions) {
+        const dimRow = card.createDiv({ cls: "tb-dim-row" });
+        dimRow.setText(
+            "📊 四維進度：智力 " + r.dimensions.intellect.pct + "% · 健康 " + r.dimensions.health.pct +
+            "% · 心情 " + r.dimensions.mood.pct + "% · 規劃 " + r.dimensions.mgmt.pct + "% ｜ 歷史均完成率 " + g.avgPct + "%"
+        );
+    }
+
+    const detBank = card.createEl("details", { cls: "tb-details" });
+    if (openStates[0]) detBank.open = true;
+    detBank.createEl("summary", { text: "🏦 展開：購買明日折價債券 / 動用展期券 / 掃描舊筆記" });
+    const btnRow = detBank.createDiv({ cls: "tb-btn-row" });
+    const mkBtn = (txt, fn) => { const b = btnRow.createEl("button", { text: txt }); b.onclick = async () => { await fn(); this.refreshAllUI(); }; };
+    mkBtn("+0.5 TU 債券 (PE)", () => this.adjustBond(0.5, "提前 PE"));
+    mkBtn("+1.0 TU 債券 (ECG)", () => this.adjustBond(1.0, "提前 ECG"));
+    mkBtn("+2.0 TU 債券 (Hx)", () => this.adjustBond(2.0, "提前 Hx/Viva"));
+    mkBtn("🛡️ 動用展期券", () => this.useGraceToken());
+    mkBtn("📚 掃描全部舊筆記", () => this.scanAllHistoricalNotes(false));
+    mkBtn("📄 匯出總帳筆記", () => this.exportHistoryMarkdown());
+    mkBtn("⚖️ 設今日為TU起算日", () => this.recalculateLedgerFromStartDate(this.getTodayDateStr()));
+
+    const detHist = card.createEl("details", { cls: "tb-details" });
+    if (openStates[1]) detHist.open = true;
+    const dates = Object.keys(this.data.dailyRecords || {}).sort().reverse();
+    detHist.createEl("summary", { text: "📅 展開：歷史戰績與 TU 帳本明細（已存 " + dates.length + " 天）" });
+    if (dates.length > 0) {
+        const tbl = detHist.createEl("table", { cls: "tb-table" });
+        const hr = tbl.createEl("thead").createEl("tr");
+        new Array("日期", "評級", "XP", "進度", "今日TU", "淨TU").forEach(h => hr.createEl("th", { text: h }));
+        const tb = tbl.createEl("tbody");
+        dates.slice(0, 30).forEach(d => {
+            const rec = this.data.dailyRecords[d];
+            const tr = tb.createEl("tr");
+            tr.createEl("td", { text: d });
+            tr.createEl("td", { text: "【" + rec.rank + "】" });
+            tr.createEl("td", { text: String(rec.totalXP) });
+            tr.createEl("td", { text: rec.globalPct + "%" });
+            tr.createEl("td", { text: rec.todayTU + "/" + rec.targetTU });
+            const nc = tr.createEl("td", { text: (rec.netDelta >= 0 ? "+" : "") + Number(rec.netDelta).toFixed(1) });
+            nc.addClass(rec.netDelta < 0 ? "tb-badge-debt" : "tb-badge-ok");
+        });
+    }
+};
+
 module.exports = TimeBankTrackerPlugin;
