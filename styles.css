@@ -1,13 +1,18 @@
 .tb-container { padding: 12px; font-size: 13px; }
 .tb-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; border-bottom: 1px solid var(--background-modifier-border); padding-bottom: 8px; }
-.tb-card { background: var(--background-secondary); border: 1px solid var(--background-modifier-border); border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; }
-.tb-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 6px; }
-.tb-stat-box { background: var(--background-primary); padding: 8px; border-radius: 6px; text-align: center; border: 1px solid var(--background-modifier-border); }
-.tb-stat-val { font-size: 16px; font-weight: 700; color: var(--text-accent); }
-.tb-stat-lbl { font-size: 11px; color: var(--text-muted); }
+.tb-card { background: var(--background-secondary); border: 1px solid var(--background-modifier-border); border-radius: 8px; padding: 12px 14px; margin-bottom: 10px; }
+.tb-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 8px; }
+.tb-grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 8px; }
+.tb-stat-box { background: var(--background-primary); padding: 8px 6px; border-radius: 6px; text-align: center; border: 1px solid var(--background-modifier-border); }
+.tb-stat-val { font-size: 15px; font-weight: 700; color: var(--text-accent); }
+.tb-stat-lbl { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
+.tb-dim-row { display: flex; gap: 10px; font-size: 12px; color: var(--text-muted); margin-top: 8px; flex-wrap: wrap; }
+.tb-details { margin-top: 8px; border-top: 1px dashed var(--background-modifier-border); padding-top: 6px; }
+.tb-details summary { cursor: pointer; font-weight: 600; font-size: 12px; color: var(--text-normal); user-select: none; padding: 3px 0; }
+.tb-details summary:hover { color: var(--text-accent); }
 .tb-btn-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .tb-btn-row button { font-size: 12px; padding: 4px 8px; cursor: pointer; }
 .tb-table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 8px; }
-.tb-table th, .tb-table td { border-bottom: 1px solid var(--background-modifier-border); padding: 6px 4px; text-align: left; }
+.tb-table th, .tb-table td { border-bottom: 1px solid var(--background-modifier-border); padding: 5px 4px; text-align: left; }
 .tb-badge-ok { color: var(--color-green); font-weight: 600; }
 .tb-badge-debt { color: var(--color-red); font-weight: 600; }
