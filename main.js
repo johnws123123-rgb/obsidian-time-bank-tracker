@@ -465,4 +465,67 @@ TimeBankTrackerPlugin.prototype.renderInlineDashboard = function(el, dateStr) {
     }
 };
 
+
+// --- v1.1.1 時間央行起算日 (tuStartDate) 護欄與債務清零修復 ---
+TimeBankTrackerPlugin.prototype.recalculateLedgerFromStartDate = async function(startDateStr) {
+    if (startDateStr) this.data.bankState.tuStartDate = startDateStr;
+    const epoch = this.data.bankState.tuStartDate || this.getTodayDateStr();
+    this.data.bankState.tuStartDate = epoch;
+
+    let totalBalance = 0;
+    const dates = Object.keys(this.data.dailyRecords || {}).sort();
+    dates.forEach(d => {
+        const rec = this.data.dailyRecords[d];
+        const isSunday = new Date(d + "T00:00:00").getDay() === 0;
+        if (d < epoch) {
+            rec.targetTU = 0;
+            rec.netDelta = Number((rec.bonusTU || 0).toFixed(2));
+        } else {
+            rec.targetTU = isSunday ? 0 : 3.5;
+            rec.netDelta = rec.graceUsed
+                ? Number((rec.bonusTU || 0).toFixed(2))
+                : Number(((rec.todayTU || 0) - rec.targetTU + (rec.bonusTU || 0)).toFixed(2));
+        }
+        totalBalance = Number((totalBalance + rec.netDelta).toFixed(2));
+    });
+
+    this.data.bankState.netBondBalanceTU = totalBalance;
+    await this.saveData(this.data);
+    this.updateStatusBar();
+    const leaves = this.app.workspace.getLeavesOfType(VIEW_TYPE_TIME_BANK);
+    if (leaves.length > 0 && leaves.at(0).view) leaves.at(0).view.render();
+};
+
+const _origOnloadV111 = TimeBankTrackerPlugin.prototype.onload;
+TimeBankTrackerPlugin.prototype.onload = async function() {
+    await _origOnloadV111.call(this);
+    if (!this.data.bankState.tuStartDate) {
+        await this.recalculateLedgerFromStartDate(this.getTodayDateStr());
+    }
+};
+
+const _origParseV111 = TimeBankTrackerPlugin.prototype.parseAndSaveFile;
+TimeBankTrackerPlugin.prototype.parseAndSaveFile = async function(file, showNotice) {
+    await _origParseV111.call(this, file, false);
+    await this.recalculateLedgerFromStartDate(this.data.bankState.tuStartDate || this.getTodayDateStr());
+    if (showNotice) {
+        const r = this.data.dailyRecords[file.basename];
+        if (r) new Notice("✅ 已儲存 " + file.basename + "：RANK " + r.rank + " (" + r.totalXP + " XP)｜TU " + r.todayTU + "/" + r.targetTU);
+    }
+};
+
+const _origRenderInlineV111 = TimeBankTrackerPlugin.prototype.renderInlineDashboard;
+TimeBankTrackerPlugin.prototype.renderInlineDashboard = function(el, dateStr) {
+    _origRenderInlineV111.call(this, el, dateStr);
+    const btnRow = el.querySelector(".tb-btn-row");
+    if (btnRow && !btnRow.querySelector(".tb-reset-epoch")) {
+        const resetBtn = btnRow.createEl("button", { cls: "tb-reset-epoch", text: "⚖️ 設今日為TU起算日" });
+        resetBtn.onclick = async () => {
+            const today = this.getTodayDateStr();
+            await this.recalculateLedgerFromStartDate(today);
+            new Notice("⚖️ 已將 TU 起算日設為 " + today + "，歷史假負債已全數清零！");
+            this.renderInlineDashboard(el, dateStr);
+        };
+    }
+};
 module.exports = TimeBankTrackerPlugin;
