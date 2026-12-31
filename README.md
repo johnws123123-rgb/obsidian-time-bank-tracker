@@ -15,3 +15,9 @@
 
 ## 3. 嵌入每日筆記
 在 `YYYY-MM-DD` 每日筆記中放入 `time-bank` 代碼塊即可原地顯示看板。
+
+## 4. 跨外掛自動連動（Spaced Repetition 刷卡自動入帳 v1.6.0）
+
+- **無感跨外掛讀取**：自動從記憶體讀取 [Spaced Repetition Enhanced](https://github.com/johnws123123-rgb/obsidian-spaced-repetition-enhanced) 的永久歷史帳本（`studyTimeHistory`），無需在每日筆記手動打勾刷卡任務。
+- **筆記權重加權換算（無上限）**：直接採計每份筆記 YAML `weight` 加權後的有效刷卡分鐘數，並依照設定的換算比例（可於設定頁自訂「1.0 TU 所需加權分鐘數」，支援高難度精練題組如 30～90 分鐘 = 1.0 TU，不設上限）自動計入 **今日 AI MED** 與 **累計總 XP**。
+- **凌晨 2:00 邏輯換日線**：每日日期結算與 SR 同步對齊 **凌晨 2:00（2 AM）** 換日基準，確保深夜高強度複習的 TU 精準入帳於當日帳本。
