@@ -918,4 +918,80 @@ TimeBankTrackerPlugin.prototype.onload = async function() {
     this.addSettingTab(new TimeBankSettingTab(this.app, this));
 };
 
+
+// --- v1.6.0 跨外掛連動：自動讀取 SR 永久歷史帳本 (加權秒數 / 90分鐘 = 1.0 TU，無上限) ---
+TimeBankTrackerPlugin.prototype.getTodayDateStr = function() {
+    const shifted = new Date(Date.now() - 2 * 3600 * 1000); // 凌晨 2:00 換日線，與 SR 保持一致
+    const y = shifted.getFullYear();
+    const m = String(shifted.getMonth() + 1).padStart(2, "0");
+    const d = String(shifted.getDate()).padStart(2, "0");
+    return y + "-" + m + "-" + d;
+};
+
+const _origEnsureSettingsV160 = TimeBankTrackerPlugin.prototype.ensureSettings;
+TimeBankTrackerPlugin.prototype.ensureSettings = function() {
+    _origEnsureSettingsV160.call(this);
+    if (typeof this.data.settings.srMinutesPerTU !== "number" || this.data.settings.srMinutesPerTU <= 0) {
+        this.data.settings.srMinutesPerTU = 90; // 預設加權 90 分鐘 = 1.0 TU (無上限)
+    }
+};
+
+TimeBankTrackerPlugin.prototype.getSrWeightedMinutesForDate = function(dateStr) {
+    try {
+        const srPlugin = this.app?.plugins?.plugins?.["obsidian-spaced-repetition"];
+        const history = srPlugin?.dataManager?.pluginData?.studyTimeHistory;
+        const rec = history ? history[dateStr] : null;
+        if (!rec) return 0;
+        const sec = typeof rec.totalWeightedSeconds === "number"
+            ? rec.totalWeightedSeconds
+            : Object.values(rec.deckSeconds || {}).reduce((a, b) => a + Number(b || 0), 0);
+        return Math.round((sec / 60) * 10) / 10;
+    } catch (e) {
+        return 0;
+    }
+};
+
+const _origRawParseV160 = TimeBankTrackerPlugin.prototype._rawParseFile;
+TimeBankTrackerPlugin.prototype._rawParseFile = async function(file, showNotice) {
+    await _origRawParseV160.call(this, file, false);
+    this.ensureSettings();
+    const dateStr = file.basename;
+    const rec = this.data.dailyRecords[dateStr];
+    if (rec) {
+        const srWeightedMins = this.getSrWeightedMinutesForDate(dateStr);
+        const minsPerTU = Number(this.data.settings.srMinutesPerTU || 90);
+        const srTU = srWeightedMins / minsPerTU;
+        rec.srWeightedMins = srWeightedMins;
+        rec.srTU = Number(srTU.toFixed(2));
+        rec.todayTU = Number(((rec.todayTU || 0) + srTU).toFixed(2));
+    }
+};
+
+const _origRenderInlineV160 = TimeBankTrackerPlugin.prototype.renderInlineDashboard;
+TimeBankTrackerPlugin.prototype.renderInlineDashboard = function(el, dateStr) {
+    _origRenderInlineV160.call(this, el, dateStr);
+    const rec = this.data.dailyRecords[dateStr];
+    const dimRow = el.querySelector(".tb-dim-row");
+    if (rec && dimRow && (rec.srWeightedMins || 0) > 0) {
+        dimRow.setText(dimRow.getText() + " ｜ 🧠 SR加權 " + rec.srWeightedMins + "m (+" + rec.srTU + " TU)");
+    }
+};
+
+const _origSettingDisplayV160 = TimeBankSettingTab.prototype.display;
+TimeBankSettingTab.prototype.display = function() {
+    _origSettingDisplayV160.call(this);
+    const { containerEl } = this;
+    containerEl.createEl("h3", { text: "🧠 Spaced Repetition 刷卡自動入帳設定" });
+    new Setting(containerEl)
+        .setName("SR 刷卡 1.0 TU 所需加權分鐘數")
+        .setDesc("自動讀取 SR 外掛的 studyTimeHistory（依筆記 weight 加權，無上限）。預設 90 分鐘 = 1.0 TU。")
+        .addText(t => t.setValue(String(this.plugin.data.settings.srMinutesPerTU || 90)).onChange(async (v) => {
+            const num = parseFloat(v);
+            if (!isNaN(num) && num > 0) {
+                this.plugin.data.settings.srMinutesPerTU = num;
+                await this.plugin.saveData(this.plugin.data);
+            }
+        }));
+};
+
 module.exports = TimeBankTrackerPlugin;
