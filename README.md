@@ -1,4 +1,4 @@
-# 🏦 Time Bank & Rank Tracker
+﻿# 🏦 Time Bank & Rank Tracker
 
 將每日筆記任務即時換算為**戰力評級（天～荒）**，並管理 **AI MED 每日基準 TU** 的跨期借貸帳本（歷史數據永久存於本機 `data.json`）。
 
@@ -21,3 +21,5 @@
 - **無感跨外掛讀取**：自動從記憶體讀取 [Spaced Repetition Enhanced](https://github.com/johnws123123-rgb/obsidian-spaced-repetition-enhanced) 的每日複習熱力圖（`reviewHeatmap`），無需在每日筆記手動打勾刷卡任務。
 - **筆記權重加權換算（無上限）**：直接採計每份筆記 每日複習卡片張數，並依照設定的換算比例（可於設定頁自訂「1.0 TU 所需卡片張數」，支援高難度精練題組如 預設 30 張 = 1.0 TU，不設上限）自動計入 **今日 AI MED** 與 **累計總 XP**。
 - **凌晨 2:00 邏輯換日線**：每日日期結算與 SR 同步對齊 **凌晨 2:00（2 AM）** 換日基準，確保深夜高強度複習的 TU 精準入帳於當日帳本。
+
+- **時間與張數雙軌計分（v1.7.0）**：同步讀取 `reviewHeatmap`（卡片張數）與 `studyTimeHistory`（複習秒數，預設 45 分鐘 = 1.0 TU），自動取兩者最高分入帳，避免高難度精讀題組因題數少而吃虧。
