@@ -937,34 +937,41 @@ TimeBankTrackerPlugin.prototype.ensureSettings = function() {
     }
 };
 
-TimeBankTrackerPlugin.prototype.getSrCardsForDate = async function(dateStr) {
-    const altDateStr = dateStr.replace(/-0(\d)/g, "-$1"); // 同時相容補零與不補零日期鍵名
-    const readFromMap = (map) => {
+TimeBankTrackerPlugin.prototype.getSrStatsForDate = async function(dateStr) {
+    const altDateStr = dateStr.replace(/-0(\d)/g, "-$1");
+    const readCards = (map) => {
         if (!map || typeof map !== "object") return null;
         if (typeof map[dateStr] === "number") return map[dateStr];
         if (typeof map[altDateStr] === "number") return map[altDateStr];
         return null;
     };
+    const readMins = (history) => {
+        if (!history || typeof history !== "object") return null;
+        const entry = history[dateStr] || history[altDateStr];
+        if (!entry || typeof entry !== "object") return null;
+        const decks = entry.deckSeconds || {};
+        const totalSec = Object.values(decks).reduce((sum, v) => sum + (Number(v) || 0), 0);
+        return Math.round(totalSec / 60);
+    };
     try {
         const srPlugin = this.app?.plugins?.plugins?.["obsidian-spaced-repetition"];
-        // 1. 精準讀取 SR 記憶體中的 _dataManager.pluginDataManager._pluginData.reviewHeatmap
-        const memHeatmap = srPlugin?._dataManager?.pluginDataManager?._pluginData?.reviewHeatmap
-            || srPlugin?.data?.reviewHeatmap
-            || srPlugin?.dataManager?.pluginData?.reviewHeatmap;
-        const memVal = readFromMap(memHeatmap);
-        if (memVal !== null) return memVal;
+        const memData = srPlugin?._dataManager?.pluginDataManager?._pluginData
+            || srPlugin?.data
+            || srPlugin?.dataManager?.pluginData;
+        let cards = readCards(memData?.reviewHeatmap);
+        let mins = readMins(memData?.studyTimeHistory);
 
-        // 2. 若尚未載入記憶體，讀取硬碟 data.json 備援
-        const rawPath = this.app.vault.configDir + "/plugins/obsidian-spaced-repetition/data.json";
-        if (await this.app.vault.adapter.exists(rawPath)) {
-            const raw = await this.app.vault.adapter.read(rawPath);
-            const parsed = JSON.parse(raw);
-            const diskVal = readFromMap(parsed?.reviewHeatmap);
-            if (diskVal !== null) return diskVal;
+        if (cards === null || mins === null) {
+            const rawPath = this.app.vault.configDir + "/plugins/obsidian-spaced-repetition/data.json";
+            if (await this.app.vault.adapter.exists(rawPath)) {
+                const parsed = JSON.parse(await this.app.vault.adapter.read(rawPath));
+                if (cards === null) cards = readCards(parsed?.reviewHeatmap);
+                if (mins === null) mins = readMins(parsed?.studyTimeHistory);
+            }
         }
-        return 0;
+        return { cards: cards || 0, mins: mins || 0 };
     } catch (e) {
-        return 0;
+        return { cards: 0, mins: 0 };
     }
 };
 
@@ -975,11 +982,16 @@ TimeBankTrackerPlugin.prototype._rawParseFile = async function(file, showNotice)
     const dateStr = file.basename;
     const rec = this.data.dailyRecords[dateStr];
     if (rec) {
-        const srCards = await this.getSrCardsForDate(dateStr);
+        const srStats = await this.getSrStatsForDate(dateStr);
+        const srCards = srStats.cards;
+        const srMins = srStats.mins;
         const cardsPerTU = Number(this.data.settings.srCardsPerTU || 65);
-        const srTU = Number((srCards / cardsPerTU).toFixed(2));
+        const cardTU = srCards / cardsPerTU;
+        const timeTU = srMins / 45;
+        const srTU = Number(Math.max(cardTU, timeTU).toFixed(2));
         delete rec.srWeightedMins;
         rec.srCards = srCards;
+        rec.srMins = srMins;
         rec.srTU = srTU;
         rec.todayTU = Number(((rec.todayTU || 0) + srTU).toFixed(2));
         if (typeof rec.targetTU === "number" && !rec.graceUsed) {
