@@ -1,4 +1,4 @@
-const { Plugin, ItemView, Notice, TFile } = require("obsidian");
+﻿const { Plugin, ItemView, Notice, TFile } = require("obsidian");
 const VIEW_TYPE_TIME_BANK = "time-bank-tracker-view";
 const DEFAULT_DATA = {
     dailyRecords: {},
@@ -580,7 +580,7 @@ TimeBankTrackerPlugin.prototype._rawParseFile = async function(file, showNotice)
     });
 
     if (this.data.dailyRecords[dateStr]) {
-        this.data.dailyRecords[dateStr].todayTU = Number(calcTU.toFixed(2));
+        this.data.dailyRecords[dateStr].todayTU = Number((calcTU + (this.data.dailyRecords[dateStr].srTU || 0)).toFixed(2));
     }
 };
 
@@ -805,7 +805,7 @@ TimeBankTrackerPlugin.prototype._rawParseFile = async function(file, showNotice)
         tasksDone: tasks.filter(t => t.completed).length,
         tasksTotal: tasks.length,
         dimensions: { intellect, health, mood, mgmt },
-        todayTU: Number(calcTU.toFixed(2)),
+        todayTU: Number((calcTU + (prevRec.srTU || 0)).toFixed(2)), srTU: prevRec.srTU || 0, srCards: prevRec.srCards || 0,
         targetTU,
         bonusTU: prevRec.bonusTU || 0,
         graceUsed: prevRec.graceUsed || false,
