@@ -829,8 +829,8 @@ TimeBankTrackerPlugin.prototype.recalculateLedgerFromStartDate = async function(
             rec.targetTU = 0;
             rec.netDelta = Number((rec.bonusTU || 0).toFixed(2));
         } else {
-            if (rec.targetTU === undefined || rec.targetTU === null) {
-                rec.targetTU = isSunday ? Number(this.data.settings.sundayTargetTU || 0) : Number(this.data.settings.dailyTargetTU || 3.5);
+            if (rec.targetTU === undefined || rec.targetTU === null || (!isSunday && Number(rec.targetTU) === 0 && Number(this.data.settings.dailyTargetTU) > 0)) {
+                rec.targetTU = isSunday ? Number(this.data.settings.sundayTargetTU ?? 0) : Number(this.data.settings.dailyTargetTU ?? 3.5);
             }
             rec.netDelta = rec.graceUsed
                 ? Number((rec.bonusTU || 0).toFixed(2))
