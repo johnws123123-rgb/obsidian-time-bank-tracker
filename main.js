@@ -91,7 +91,8 @@ class TimeBankTrackerPlugin extends Plugin {
         const loaded = await this.loadData();
         this.data = {
             dailyRecords: (loaded && loaded.dailyRecords) ? loaded.dailyRecords : {},
-            bankState: Object.assign({}, DEFAULT_DATA.bankState, (loaded && loaded.bankState) ? loaded.bankState : {})
+            bankState: Object.assign({}, DEFAULT_DATA.bankState, (loaded && loaded.bankState) ? loaded.bankState : {}),
+            settings: (loaded && loaded.settings) ? loaded.settings : undefined
         };
         this.registerView(VIEW_TYPE_TIME_BANK, (leaf) => new TimeBankView(leaf, this));
         this.addRibbonIcon("landmark", "開啟時間央行 & 戰力歷史庫", () => { this.activateView(); });
