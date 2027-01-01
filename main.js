@@ -301,7 +301,7 @@ class TimeBankTrackerPlugin extends Plugin {
 
         await this.saveData(this.data);
         const leaves = this.app.workspace.getLeavesOfType(VIEW_TYPE_TIME_BANK);
-        if (leaves.length > 0 && leaves.at(0).view) leaves.at(0).view.render();
+        if (leaves.length > 0 && leaves.at(0).view && typeof leaves.at(0).view.render === "function") (typeof leaves.at(0).view?.render === "function" && leaves.at(0).view.render());
         if (showNotice) new Notice("✅ 已儲存 " + dateStr + "：RANK " + rank + " (" + totalXP + " XP)｜TU " + todayTU + "/" + targetTU);
     }
 
@@ -403,7 +403,7 @@ TimeBankTrackerPlugin.prototype.refreshAllUI = function() {
         this.statusBarEl.setText(rankStr + "🏦 " + (netTU >= 0 ? "+" : "") + netTU.toFixed(1) + " TU | 🏆 總" + g.totalXP + "XP");
     }
     const leaves = this.app.workspace.getLeavesOfType(VIEW_TYPE_TIME_BANK);
-    if (leaves.length > 0 && leaves.at(0).view) leaves.at(0).view.render();
+    if (leaves.length > 0 && leaves.at(0).view && typeof leaves.at(0).view.render === "function") (typeof leaves.at(0).view?.render === "function" && leaves.at(0).view.render());
 
     if (this.inlineWidgets) {
         for (const [el, dateStr] of this.inlineWidgets.entries()) {
