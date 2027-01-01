@@ -920,7 +920,7 @@ TimeBankTrackerPlugin.prototype.onload = async function() {
 };
 
 
-// --- v1.6.0 跨外掛連動：自動讀取 SR 永久歷史帳本 (加權秒數 / 90分鐘 = 1.0 TU，無上限) ---
+// --- v1.6.0 跨外掛連動：自動讀取 SR 每日複習卡片張數 (預設 65 張 = 1.0 TU，無上限) ---
 TimeBankTrackerPlugin.prototype.getTodayDateStr = function() {
     const shifted = new Date(Date.now() - 2 * 3600 * 1000); // 凌晨 2:00 換日線，與 SR 保持一致
     const y = shifted.getFullYear();
@@ -932,21 +932,31 @@ TimeBankTrackerPlugin.prototype.getTodayDateStr = function() {
 const _origEnsureSettingsV160 = TimeBankTrackerPlugin.prototype.ensureSettings;
 TimeBankTrackerPlugin.prototype.ensureSettings = function() {
     _origEnsureSettingsV160.call(this);
-    if (typeof this.data.settings.srMinutesPerTU !== "number" || this.data.settings.srMinutesPerTU <= 0) {
-        this.data.settings.srMinutesPerTU = 90; // 預設加權 90 分鐘 = 1.0 TU (無上限)
+    if (typeof this.data.settings.srCardsPerTU !== "number" || this.data.settings.srCardsPerTU <= 0) {
+        this.data.settings.srCardsPerTU = 65; // 依長期日均 67 張設定：65 張 = 1.0 TU
     }
 };
 
-TimeBankTrackerPlugin.prototype.getSrWeightedMinutesForDate = function(dateStr) {
+TimeBankTrackerPlugin.prototype.getSrCardsForDate = async function(dateStr) {
     try {
         const srPlugin = this.app?.plugins?.plugins?.["obsidian-spaced-repetition"];
-        const history = srPlugin?.dataManager?.pluginData?.studyTimeHistory;
-        const rec = history ? history[dateStr] : null;
-        if (!rec) return 0;
-        const sec = typeof rec.totalWeightedSeconds === "number"
-            ? rec.totalWeightedSeconds
-            : Object.values(rec.deckSeconds || {}).reduce((a, b) => a + Number(b || 0), 0);
-        return Math.round((sec / 60) * 10) / 10;
+        // 1. 優先直接從 SR 外掛記憶體實例讀取最新 reviewHeatmap
+        const memHeatmap = srPlugin?.data?.reviewHeatmap
+            || srPlugin?.dataManager?.pluginData?.reviewHeatmap
+            || srPlugin?.reviewHeatmap;
+        if (memHeatmap && typeof memHeatmap[dateStr] === "number") {
+            return memHeatmap[dateStr];
+        }
+        // 2. 若記憶體尚未載入，直接讀取硬碟上的 SR data.json 備援
+        const rawPath = this.app.vault.configDir + "/plugins/obsidian-spaced-repetition/data.json";
+        if (await this.app.vault.adapter.exists(rawPath)) {
+            const raw = await this.app.vault.adapter.read(rawPath);
+            const parsed = JSON.parse(raw);
+            if (parsed?.reviewHeatmap && typeof parsed.reviewHeatmap[dateStr] === "number") {
+                return parsed.reviewHeatmap[dateStr];
+            }
+        }
+        return 0;
     } catch (e) {
         return 0;
     }
@@ -959,12 +969,16 @@ TimeBankTrackerPlugin.prototype._rawParseFile = async function(file, showNotice)
     const dateStr = file.basename;
     const rec = this.data.dailyRecords[dateStr];
     if (rec) {
-        const srWeightedMins = this.getSrWeightedMinutesForDate(dateStr);
-        const minsPerTU = Number(this.data.settings.srMinutesPerTU || 90);
-        const srTU = srWeightedMins / minsPerTU;
-        rec.srWeightedMins = srWeightedMins;
-        rec.srTU = Number(srTU.toFixed(2));
+        const srCards = await this.getSrCardsForDate(dateStr);
+        const cardsPerTU = Number(this.data.settings.srCardsPerTU || 65);
+        const srTU = Number((srCards / cardsPerTU).toFixed(2));
+        delete rec.srWeightedMins;
+        rec.srCards = srCards;
+        rec.srTU = srTU;
         rec.todayTU = Number(((rec.todayTU || 0) + srTU).toFixed(2));
+        if (typeof rec.targetTU === "number" && !rec.graceUsed) {
+            rec.netDelta = Number((rec.todayTU - rec.targetTU + (rec.bonusTU || 0)).toFixed(2));
+        }
     }
 };
 
@@ -973,8 +987,8 @@ TimeBankTrackerPlugin.prototype.renderInlineDashboard = function(el, dateStr) {
     _origRenderInlineV160.call(this, el, dateStr);
     const rec = this.data.dailyRecords[dateStr];
     const dimRow = el.querySelector(".tb-dim-row");
-    if (rec && dimRow && (rec.srWeightedMins || 0) > 0) {
-        dimRow.setText(dimRow.getText() + " ｜ 🧠 SR加權 " + rec.srWeightedMins + "m (+" + rec.srTU + " TU)");
+    if (rec && dimRow && (rec.srCards || 0) > 0) {
+        dimRow.setText(dimRow.getText() + " ｜ 🧠 SR複習 " + rec.srCards + "張 (+" + rec.srTU + " TU)");
     }
 };
 
@@ -984,12 +998,12 @@ TimeBankSettingTab.prototype.display = function() {
     const { containerEl } = this;
     containerEl.createEl("h3", { text: "🧠 Spaced Repetition 刷卡自動入帳設定" });
     new Setting(containerEl)
-        .setName("SR 刷卡 1.0 TU 所需加權分鐘數")
-        .setDesc("自動讀取 SR 外掛的 studyTimeHistory（依筆記 weight 加權，無上限）。預設 90 分鐘 = 1.0 TU。")
-        .addText(t => t.setValue(String(this.plugin.data.settings.srMinutesPerTU || 90)).onChange(async (v) => {
+        .setName("SR 刷卡 1.0 TU 所需卡片張數")
+        .setDesc("自動讀取 SR 熱力圖每日複習張數（無上限）。依日均 67 張建議預設 65 張 = 1.0 TU。")
+        .addText(t => t.setValue(String(this.plugin.data.settings.srCardsPerTU || 65)).onChange(async (v) => {
             const num = parseFloat(v);
             if (!isNaN(num) && num > 0) {
-                this.plugin.data.settings.srMinutesPerTU = num;
+                this.plugin.data.settings.srCardsPerTU = num;
                 await this.plugin.saveData(this.plugin.data);
             }
         }));
