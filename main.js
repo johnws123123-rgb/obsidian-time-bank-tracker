@@ -920,7 +920,7 @@ TimeBankTrackerPlugin.prototype.onload = async function() {
 };
 
 
-// --- v1.6.0 跨外掛連動：自動讀取 SR 每日複習卡片張數 (預設 65 張 = 1.0 TU，無上限) ---
+// --- v1.6.0 跨外掛連動：精準讀取 SR _dataManager.pluginDataManager._pluginData.reviewHeatmap (預設 65 張 = 1.0 TU) ---
 TimeBankTrackerPlugin.prototype.getTodayDateStr = function() {
     const shifted = new Date(Date.now() - 2 * 3600 * 1000); // 凌晨 2:00 換日線，與 SR 保持一致
     const y = shifted.getFullYear();
@@ -938,23 +938,29 @@ TimeBankTrackerPlugin.prototype.ensureSettings = function() {
 };
 
 TimeBankTrackerPlugin.prototype.getSrCardsForDate = async function(dateStr) {
+    const altDateStr = dateStr.replace(/-0(\d)/g, "-$1"); // 同時相容補零與不補零日期鍵名
+    const readFromMap = (map) => {
+        if (!map || typeof map !== "object") return null;
+        if (typeof map[dateStr] === "number") return map[dateStr];
+        if (typeof map[altDateStr] === "number") return map[altDateStr];
+        return null;
+    };
     try {
         const srPlugin = this.app?.plugins?.plugins?.["obsidian-spaced-repetition"];
-        // 1. 優先直接從 SR 外掛記憶體實例讀取最新 reviewHeatmap
-        const memHeatmap = srPlugin?.data?.reviewHeatmap
-            || srPlugin?.dataManager?.pluginData?.reviewHeatmap
-            || srPlugin?.reviewHeatmap;
-        if (memHeatmap && typeof memHeatmap[dateStr] === "number") {
-            return memHeatmap[dateStr];
-        }
-        // 2. 若記憶體尚未載入，直接讀取硬碟上的 SR data.json 備援
+        // 1. 精準讀取 SR 記憶體中的 _dataManager.pluginDataManager._pluginData.reviewHeatmap
+        const memHeatmap = srPlugin?._dataManager?.pluginDataManager?._pluginData?.reviewHeatmap
+            || srPlugin?.data?.reviewHeatmap
+            || srPlugin?.dataManager?.pluginData?.reviewHeatmap;
+        const memVal = readFromMap(memHeatmap);
+        if (memVal !== null) return memVal;
+
+        // 2. 若尚未載入記憶體，讀取硬碟 data.json 備援
         const rawPath = this.app.vault.configDir + "/plugins/obsidian-spaced-repetition/data.json";
         if (await this.app.vault.adapter.exists(rawPath)) {
             const raw = await this.app.vault.adapter.read(rawPath);
             const parsed = JSON.parse(raw);
-            if (parsed?.reviewHeatmap && typeof parsed.reviewHeatmap[dateStr] === "number") {
-                return parsed.reviewHeatmap[dateStr];
-            }
+            const diskVal = readFromMap(parsed?.reviewHeatmap);
+            if (diskVal !== null) return diskVal;
         }
         return 0;
     } catch (e) {
