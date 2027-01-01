@@ -269,7 +269,7 @@ class TimeBankTrackerPlugin extends Plugin {
         let rank = "荒";
         if (totalXP >= 300 && globalPct >= 85) rank = "天";
         else if (totalXP >= 240 && globalPct >= 75) rank = "地";
-        else if (totalXP >= 190 && globalPct >= 65) rank = "玄";
+        else if (totalXP >= 190 && globalPct >= 30) rank = "玄";
         else if (totalXP >= 140 && globalPct >= 55) rank = "黃";
         else if (totalXP >= 100 && globalPct >= 45) rank = "宇";
         else if (totalXP >= 60 && globalPct >= 30) rank = "宙";
@@ -788,7 +788,7 @@ TimeBankTrackerPlugin.prototype._rawParseFile = async function(file, showNotice)
     let rank = "荒";
     if (totalXP >= 300 && globalPct >= 85) rank = "天";
     else if (totalXP >= 240 && globalPct >= 75) rank = "地";
-    else if (totalXP >= 190 && globalPct >= 65) rank = "玄";
+    else if (totalXP >= 190 && globalPct >= 30) rank = "玄";
     else if (totalXP >= 140 && globalPct >= 55) rank = "黃";
     else if (totalXP >= 100 && globalPct >= 45) rank = "宇";
     else if (totalXP >= 60 && globalPct >= 30) rank = "宙";
@@ -920,7 +920,7 @@ TimeBankTrackerPlugin.prototype.onload = async function() {
 };
 
 
-// --- v1.6.0 跨外掛連動：精準讀取 SR _dataManager.pluginDataManager._pluginData.reviewHeatmap (預設 65 張 = 1.0 TU) ---
+// --- v1.6.0 跨外掛連動：精準讀取 SR _dataManager.pluginDataManager._pluginData.reviewHeatmap (預設 30 張 = 1.0 TU) ---
 TimeBankTrackerPlugin.prototype.getTodayDateStr = function() {
     const shifted = new Date(Date.now() - 2 * 3600 * 1000); // 凌晨 2:00 換日線，與 SR 保持一致
     const y = shifted.getFullYear();
@@ -933,7 +933,7 @@ const _origEnsureSettingsV160 = TimeBankTrackerPlugin.prototype.ensureSettings;
 TimeBankTrackerPlugin.prototype.ensureSettings = function() {
     _origEnsureSettingsV160.call(this);
     if (typeof this.data.settings.srCardsPerTU !== "number" || this.data.settings.srCardsPerTU <= 0) {
-        this.data.settings.srCardsPerTU = 65; // 依長期日均 67 張設定：65 張 = 1.0 TU
+        this.data.settings.srCardsPerTU = 30; // 依長期日均 67 張設定：30 張 = 1.0 TU
     }
 };
 
@@ -976,7 +976,7 @@ TimeBankTrackerPlugin.prototype._rawParseFile = async function(file, showNotice)
     const rec = this.data.dailyRecords[dateStr];
     if (rec) {
         const srCards = await this.getSrCardsForDate(dateStr);
-        const cardsPerTU = Number(this.data.settings.srCardsPerTU || 65);
+        const cardsPerTU = Number(this.data.settings.srCardsPerTU || 30);
         const srTU = Number((srCards / cardsPerTU).toFixed(2));
         delete rec.srWeightedMins;
         rec.srCards = srCards;
@@ -1005,8 +1005,8 @@ TimeBankSettingTab.prototype.display = function() {
     containerEl.createEl("h3", { text: "🧠 Spaced Repetition 刷卡自動入帳設定" });
     new Setting(containerEl)
         .setName("SR 刷卡 1.0 TU 所需卡片張數")
-        .setDesc("自動讀取 SR 熱力圖每日複習張數（無上限）。依日均 67 張建議預設 65 張 = 1.0 TU。")
-        .addText(t => t.setValue(String(this.plugin.data.settings.srCardsPerTU || 65)).onChange(async (v) => {
+        .setDesc("自動讀取 SR 熱力圖每日複習張數（無上限）。依日均 67 張建議預設 30 張 = 1.0 TU。")
+        .addText(t => t.setValue(String(this.plugin.data.settings.srCardsPerTU || 30)).onChange(async (v) => {
             const num = parseFloat(v);
             if (!isNaN(num) && num > 0) {
                 this.plugin.data.settings.srCardsPerTU = num;
